@@ -1,1 +1,1 @@
-export function isGhanaPostGps(value:string){return /^[A-Z]{2}-?\d{3}-?\d{4}$/i.test(value.trim().replace(/\s/g,""));}export function isValidRent(value:string){const n=Number(value);return Number.isFinite(n)&&n>0;}
+export function isGhanaPostGps(value:string){return /^[A-Z]{2}-?\d{3,4}-?\d{4}$/i.test(value.trim().replace(/\s/g,""));}export function isValidRent(value:string){const n=Number(value);return Number.isFinite(n)&&n>0;}
