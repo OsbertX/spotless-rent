@@ -49,3 +49,7 @@ Do not commit secrets or real customer data. Minimize identity data, protect ver
 - **Secrets:** use distinct random values for JWT, QR and camera capture secrets. Never commit real keys.
 
 NIA adapter callbacks are accepted at `POST /api/v1/webhooks/nia-ivsp` and must include an HMAC-SHA256 hex signature in `x-nia-signature` over the raw JSON request body.
+
+## Administrator account setup
+
+Admin accounts cannot self-register through the mobile app. Create the account as a normal user, then promote it through a trusted database administrator session using `UPDATE users SET role='admin' WHERE email=LOWER('admin@example.com');`. Replace the example address with the account's email and confirm exactly one row was updated. Never expose this operation through a public API. Admin-only mobile routes require the resulting `admin` role.
