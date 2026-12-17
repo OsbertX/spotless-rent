@@ -7,12 +7,26 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "plugins": [
-      "expo-router",
-      "expo-camera",
-      "expo-location"
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow SpotlessRent to capture live property photos and scan viewing QR codes."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow SpotlessRent to compare your current position with the property's GhanaPostGPS address."
+        }
+      ],
+      "expo-router"
     ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "SpotlessRent uses the camera to capture live property evidence.",
+        "NSLocationWhenInUseUsageDescription": "SpotlessRent uses your location to compare the property capture point with its GhanaPostGPS address."
+      }
     },
     "android": {
       "permissions": [

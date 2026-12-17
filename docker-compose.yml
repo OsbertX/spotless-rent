@@ -1,27 +1,51 @@
 services:
   db:
     image: postgis/postgis:16-3.4
-    environment: {POSTGRES_DB: spotlessrent, POSTGRES_USER: spotlessrent, POSTGRES_PASSWORD: change_me}
+    environment:
+      POSTGRES_DB: spotlessrent
+      POSTGRES_USER: spotlessrent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
     ports: ["5432:5432"]
-    volumes: [spotlessrent_pgdata:/var/lib/postgresql/data, ./apps/api/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro]
-    healthcheck: {test: ["CMD-SHELL","pg_isready -U spotlessrent -d spotlessrent"],interval: 5s,timeout: 5s,retries: 10}
+    volumes:
+      - spotlessrent_pgdata:/var/lib/postgresql/data
+      - ./apps/api/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+      - ./apps/api/database/migrations/002_trust_integrations.sql:/docker-entrypoint-initdb.d/002-trust-integrations.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U spotlessrent -d spotlessrent"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
   ai:
     build: ./services/ai
     ports: ["8000:8000"]
   api:
     image: node:20-alpine
     working_dir: /workspace/apps/api
-    volumes: [".:/workspace"]
+    volumes:
+      - .:/workspace
+      - ./apps/api/uploads:/workspace/apps/api/uploads
     command: sh -c "npm install && npm run dev"
     environment:
       NODE_ENV: development
       PORT: 4000
-      DATABASE_URL: postgresql://spotlessrent:change_me@db:5432/spotlessrent
-      JWT_SECRET: development_only_change_this_jwt_secret_123456
-      QR_TOKEN_SECRET: development_only_change_this_qr_secret_123456
+      DATABASE_URL: postgresql://spotlessrent:${POSTGRES_PASSWORD:-change_me_local_only}@db:5432/spotlessrent
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      QR_TOKEN_SECRET: ${QR_TOKEN_SECRET:?Set QR_TOKEN_SECRET in .env}
+      CAPTURE_TOKEN_SECRET: ${CAPTURE_TOKEN_SECRET:?Set CAPTURE_TOKEN_SECRET in .env}
       AI_SERVICE_URL: http://ai:8000
-      CORS_ORIGIN: http://localhost:8081
-      VIEWING_FEE_GHS: 20
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8081}
+      VIEWING_FEE_GHS: ${VIEWING_FEE_GHS:-20}
+      AFRIHEX_API_URL: ${AFRIHEX_API_URL:-https://api.afrihex.com}
+      AFRIHEX_API_KEY: ${AFRIHEX_API_KEY:-}
+      NIA_IVSP_ADAPTER_URL: ${NIA_IVSP_ADAPTER_URL:-}
+      NIA_IVSP_API_KEY: ${NIA_IVSP_API_KEY:-}
+      NIA_IVSP_WEBHOOK_SECRET: ${NIA_IVSP_WEBHOOK_SECRET:-}
+      NIA_IVSP_CALLBACK_URL: ${NIA_IVSP_CALLBACK_URL:-https://your-public-domain.example/api/v1/webhooks/nia-ivsp}
+      PAYSTACK_SECRET_KEY: ${PAYSTACK_SECRET_KEY:-}
+      PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}
     ports: ["4000:4000"]
-    depends_on: {db: {condition: service_healthy}, ai: {condition: service_started}}
-volumes: {spotlessrent_pgdata: {}}
+    depends_on:
+      db: {condition: service_healthy}
+      ai: {condition: service_started}
+volumes:
+  spotlessrent_pgdata: {}

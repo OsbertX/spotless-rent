@@ -30,13 +30,22 @@ A Ghana-focused rental marketplace connecting prospective tenants directly with 
 Protected endpoints require Authorization: Bearer <JWT>. Registration returns a JWT. Landlord and agent listings remain pending until administrator review. Publishing requires verified advertiser identity, reviewed location evidence and at least one property image.
 
 ## Trust boundaries and prototype limits
-- GPS/GhanaPostGPS consistency is location evidence, not proof of ownership or immunity from spoofing. GhanaPostGPS is stored as an address reference; live authoritative address validation is not yet integrated.
-- Identity submission is a review workflow, not a live Ghana Card/NIA verification integration. Identity verification does not prove property ownership or authority to rent.
+- GPS/GhanaPostGPS consistency is location evidence, not proof of ownership or immunity from spoofing. GhanaPostGPS codes are resolved through the configured AfriHex registry-backed API and compared with captured coordinates (250 m tolerance). AfriHex is a third-party provider, not the GhanaPostGPS operator; address resolution does not establish property ownership.
+- NIA biometric verification is routed through a configurable private adapter gateway. NIA's integration contract and credentials require formal onboarding; without them, identity verification fails closed and cannot be marked as provider-verified. No Ghana Card image is collected. Identity verification does not prove property ownership or authority to rent.
 - The QR flow requires a landlord-issued, expiring token and tenant check-in. It records a check-in event; it does not prove the property is genuine or the inspection satisfactory.
-- AI screening is advisory. The current message classifier is rule-based, and the image-hash service uses in-memory prototype storage. False positives and false negatives are possible.
-- Escrow is simulated only. No real Mobile Money funds are collected, held or released. Production requires a licensed provider integration, legal review and compliance controls.
-- The mobile app is currently a property-discovery starter; camera-only property capture, full authentication screens, landlord workflows, QR scanning and admin screens remain to be built.
-- Run typechecking, database integration tests, security tests and device testing before demonstration or deployment. Existing Postgres volumes need a proper migration when schema changes; the init SQL runs only on a fresh database volume.
+- AI screening is advisory. The message classifier is rule-based; perceptual hashes are persisted in PostgreSQL and compared across all property accounts. Captured image files are stored in the API uploads volume. False positives and false negatives are possible.
+- Paystack test-mode checkout and server-side verification/webhooks/refund requests are integrated. Test keys are mandatory. Payments settle to the merchant account, not a legally segregated escrow; the internal ledger is conditional workflow only. No real funds can be moved with this code.
+- The mobile app includes tenant, landlord and admin workspaces, camera-only capture flow, QR scanning, Paystack checkout and NIA verification-session screens. Device testing and complete end-to-end QA remain required.
+- Apply migrations on existing databases with `psql "$DATABASE_URL" -f database/migrations/002_trust_integrations.sql` from apps/api. Fresh Docker volumes run the migration automatically. Run API/mobile tests, typechecks and Python tests before demonstration. Test on a physical Android/iOS device.
 
 ## Privacy and security
 Do not commit secrets or real customer data. Minimize identity data, protect verification evidence, enforce authorization on the server and require human review of automated flags.
+
+## External integration setup
+- **GhanaPostGPS registry lookup:** create an AfriHex developer key and set `AFRIHEX_API_KEY`; requests remain server-side. The provider's lookup API resolves GhanaPostGPS codes to coordinates. It is not an official GhanaPostGPS-operated API.
+- **NIA IVSP:** NIA requires institutional onboarding, supporting documents, technical setup and a signed agreement before access is granted. The mobile flow uses a private adapter contract at `NIA_IVSP_ADAPTER_URL`; implement that gateway against the exact contract NIA issues to SpotlessRent. No card-photo/manual visual verification fallback is provided.
+- **Paystack:** create a Paystack account, enable Test Mode, set `PAYSTACK_SECRET_KEY=sk_test_...` and `PAYSTACK_WEBHOOK_SECRET`. Register `POST /api/v1/webhooks/paystack` as the test webhook URL. The app opens the hosted authorization URL and verifies the reference server-side.
+- **Camera uploads:** the API writes image files under `apps/api/uploads`; keep that directory on a persistent volume and move to private object storage before multi-instance production.
+- **Secrets:** use distinct random values for JWT, QR and camera capture secrets. Never commit real keys.
+
+NIA adapter callbacks are accepted at `POST /api/v1/webhooks/nia-ivsp` and must include an HMAC-SHA256 hex signature in `x-nia-signature` over the raw JSON request body.

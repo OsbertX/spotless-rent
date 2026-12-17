@@ -1,0 +1,25 @@
+-- SpotlessRent production-oriented feature migration 002
+ALTER TYPE escrow_status ADD VALUE IF NOT EXISTS 'paid_test';
+ALTER TYPE escrow_status ADD VALUE IF NOT EXISTS 'refund_requested';
+ALTER TYPE escrow_status ADD VALUE IF NOT EXISTS 'refunded_test';
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS address_validation_status VARCHAR(30) NOT NULL DEFAULT 'unverified';
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS address_validation_payload JSONB;
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS address_validated_at TIMESTAMPTZ;
+ALTER TABLE property_images ADD COLUMN IF NOT EXISTS storage_path TEXT;
+ALTER TABLE property_images ADD COLUMN IF NOT EXISTS sha256 VARCHAR(64);
+ALTER TABLE property_images ADD COLUMN IF NOT EXISTS capture_session_id UUID;
+CREATE INDEX IF NOT EXISTS property_images_sha256_idx ON property_images(sha256);
+CREATE INDEX IF NOT EXISTS property_images_phash_idx ON property_images(perceptual_hash);
+CREATE TABLE IF NOT EXISTS property_capture_sessions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,user_id UUID NOT NULL REFERENCES users(id),nonce_hash VARCHAR(64) NOT NULL,issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),expires_at TIMESTAMPTZ NOT NULL,used_at TIMESTAMPTZ);
+CREATE INDEX IF NOT EXISTS capture_sessions_active_idx ON property_capture_sessions(property_id,user_id,expires_at) WHERE used_at IS NULL;
+ALTER TABLE identity_verifications ADD COLUMN IF NOT EXISTS provider_name VARCHAR(60);
+ALTER TABLE identity_verifications ADD COLUMN IF NOT EXISTS provider_session_id TEXT;
+ALTER TABLE identity_verifications ADD COLUMN IF NOT EXISTS biometric_session_reference TEXT;
+ALTER TABLE identity_verifications ADD COLUMN IF NOT EXISTS provider_result JSONB;
+ALTER TABLE identity_verifications ADD COLUMN IF NOT EXISTS consented_at TIMESTAMPTZ;
+ALTER TABLE escrow_transactions ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+ALTER TABLE escrow_transactions ADD COLUMN IF NOT EXISTS currency CHAR(3) NOT NULL DEFAULT 'GHS';
+CREATE UNIQUE INDEX IF NOT EXISTS escrow_provider_reference_unique ON escrow_transactions(provider_reference) WHERE provider_reference IS NOT NULL;
+CREATE TABLE IF NOT EXISTS payment_provider_events(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),provider VARCHAR(40) NOT NULL,event_id VARCHAR(180) NOT NULL,event_type VARCHAR(100) NOT NULL,transaction_reference VARCHAR(180),signature_verified BOOLEAN NOT NULL DEFAULT FALSE,payload JSONB NOT NULL,received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),processed_at TIMESTAMPTZ,UNIQUE(provider,event_id));
+CREATE TABLE IF NOT EXISTS escrow_disputes(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),escrow_id UUID NOT NULL REFERENCES escrow_transactions(id),booking_id UUID NOT NULL REFERENCES bookings(id),opened_by UUID NOT NULL REFERENCES users(id),reason VARCHAR(80) NOT NULL,description TEXT NOT NULL CHECK(length(description)<=3000),status VARCHAR(30) NOT NULL DEFAULT 'open',resolution VARCHAR(80),resolution_note TEXT,resolved_by UUID REFERENCES users(id),resolved_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS escrow_disputes_status_idx ON escrow_disputes(status,created_at);

@@ -12,3 +12,6 @@ coverage/
 .expo/
 android/
 ios/
+
+apps/api/uploads/*
+!apps/api/uploads/.gitkeep
