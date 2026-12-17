@@ -1,22 +1,27 @@
 services:
   db:
     image: postgis/postgis:16-3.4
-    container_name: spotlessrent-db
-    restart: unless-stopped
+    environment: {POSTGRES_DB: spotlessrent, POSTGRES_USER: spotlessrent, POSTGRES_PASSWORD: change_me}
+    ports: ["5432:5432"]
+    volumes: [spotlessrent_pgdata:/var/lib/postgresql/data, ./apps/api/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro]
+    healthcheck: {test: ["CMD-SHELL","pg_isready -U spotlessrent -d spotlessrent"],interval: 5s,timeout: 5s,retries: 10}
+  ai:
+    build: ./services/ai
+    ports: ["8000:8000"]
+  api:
+    image: node:20-alpine
+    working_dir: /workspace/apps/api
+    volumes: [".:/workspace"]
+    command: sh -c "npm install && npm run dev"
     environment:
-      POSTGRES_DB: spotlessrent
-      POSTGRES_USER: spotlessrent
-      POSTGRES_PASSWORD: change_me
-    ports:
-      - "5432:5432"
-    volumes:
-      - spotlessrent_pgdata:/var/lib/postgresql/data
-      - ./apps/api/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U spotlessrent -d spotlessrent"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-volumes:
-  spotlessrent_pgdata:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgresql://spotlessrent:change_me@db:5432/spotlessrent
+      JWT_SECRET: development_only_change_this_jwt_secret_123456
+      QR_TOKEN_SECRET: development_only_change_this_qr_secret_123456
+      AI_SERVICE_URL: http://ai:8000
+      CORS_ORIGIN: http://localhost:8081
+      VIEWING_FEE_GHS: 20
+    ports: ["4000:4000"]
+    depends_on: {db: {condition: service_healthy}, ai: {condition: service_started}}
+volumes: {spotlessrent_pgdata: {}}

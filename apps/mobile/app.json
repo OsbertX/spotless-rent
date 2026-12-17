@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "SpotlessRent",
+    "slug": "spotless-rent",
+    "scheme": "spotlessrent",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-router",
+      "expo-camera",
+      "expo-location"
+    ],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    }
+  }
+}
