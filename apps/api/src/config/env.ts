@@ -1,22 +1,4 @@
-import dotenv from "dotenv";
-import { z } from "zod";
-
-dotenv.config({ path: "../../.env" });
-dotenv.config();
-
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  PORT: z.coerce.number().int().positive().default(4000),
-  DATABASE_URL: z.string().url().optional(),
-  JWT_SECRET: z.string().min(32, "JWT_SECRET must contain at least 32 characters").optional(),
-  CORS_ORIGIN: z.string().default("http://localhost:8081")
-});
-
-const parsed = envSchema.safeParse(process.env);
-
-if (!parsed.success) {
-  console.error("Invalid environment configuration:", parsed.error.flatten().fieldErrors);
-  process.exit(1);
-}
-
-export const env = parsed.data;
+import dotenv from "dotenv"; import {z} from "zod";
+dotenv.config({path:"../../.env"});dotenv.config();
+const schema=z.object({NODE_ENV:z.enum(["development","test","production"]).default("development"),PORT:z.coerce.number().int().positive().default(4000),DATABASE_URL:z.string().url(),JWT_SECRET:z.string().min(32),QR_TOKEN_SECRET:z.string().min(32),AI_SERVICE_URL:z.string().url().default("http://localhost:8000"),CORS_ORIGIN:z.string().default("http://localhost:8081"),VIEWING_FEE_GHS:z.coerce.number().nonnegative().default(20)});
+const parsed=schema.safeParse(process.env);if(!parsed.success){console.error(parsed.error.flatten().fieldErrors);process.exit(1);}export const env=parsed.data;

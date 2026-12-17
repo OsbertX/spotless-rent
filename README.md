@@ -1,86 +1,27 @@
 # SpotlessRent
 
-A Ghana-focused rental marketplace designed to connect tenants directly with verified landlords and reduce rental fraud.
+Ghana-focused rental marketplace with multi-layer property evidence, fraud screening and protected viewing workflow.
 
-## MVP architecture
+## Stack
+- API: Node.js, Express, TypeScript, PostgreSQL + PostGIS.
+- AI service: Python FastAPI, pHash image similarity and rule-based suspicious-message screening.
+- Security: bcrypt, JWT, role-based authorization, Helmet, rate limiting and signed one-time QR tokens.
+- Escrow: simulated state transitions only; no real funds are collected or held.
 
-- **Mobile:** React Native (planned)
-- **API:** Node.js, Express, TypeScript
-- **Database:** PostgreSQL + PostGIS
-- **AI services:** Python (planned)
-- **Authentication:** JWT access tokens
+## Run
+1. Install Node.js 20+, Docker Desktop and Python 3.12+.
+2. Copy .env.example to .env and set two different random secrets of at least 32 characters.
+3. Run docker compose up -d db ai.
+4. In apps/api run npm install and npm run dev.
+5. API listens on port 4000; health endpoint is GET /api/v1/health.
+6. For local AI development run pip install -r services/ai/requirements.txt and uvicorn main:app --reload --port 8000 from services/ai.
 
-## Repository layout
+## API
+Authentication: POST /api/v1/auth/register, POST /api/v1/auth/login, GET /api/v1/auth/me.
+Properties: GET and POST /api/v1/properties.
+Verification: POST /api/v1/verification/identity, POST /api/v1/verification/property/:id/location.
+Bookings: POST /api/v1/bookings, POST /api/v1/bookings/:id/accept, POST /api/v1/bookings/:id/simulate-payment, POST /api/v1/bookings/:id/qr, POST /api/v1/bookings/:id/check-in, POST /api/v1/bookings/:id/refund-simulation.
+Fraud: POST /api/v1/fraud/message-check. Admin: GET /api/v1/admin/fraud-flags, PATCH /api/v1/admin/properties/:id.
 
-```
-apps/
-  api/                 Express + TypeScript REST API
-    src/
-      config/
-      middleware/
-      routes/
-      server.ts
-    database/
-      schema.sql
-    package.json
-    tsconfig.json
-  mobile/              React Native application (next milestone)
-.env.example
-.gitignore
-docker-compose.yml
-```
-
-## Getting started
-
-### Requirements
-
-- Node.js 20+
-- npm 10+
-- Docker Desktop (recommended) or PostgreSQL 16 with PostGIS
-
-### 1. Configure environment
-
-Copy `.env.example` to `.env` in the repository root and set a strong `JWT_SECRET`.
-
-### 2. Start PostgreSQL
-
-```bash
-docker compose up -d db
-```
-
-The database container initializes the schema from `apps/api/database/schema.sql` on first creation.
-
-### 3. Install and run the API
-
-```bash
-cd apps/api
-npm install
-npm run dev
-```
-
-The API listens on `http://localhost:4000` by default. Check `GET /api/v1/health`.
-
-## Initial API
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/api/v1/health` | Service health check |
-
-Authentication, user accounts, property listings, verification, search and payments will be delivered incrementally. Payment and escrow flows must use a licensed payment provider; this starter does not collect or hold funds.
-
-## Environment variables
-
-See [.env.example](.env.example).
-
-## Development principles
-
-- Validate all external input.
-- Never commit secrets or real customer data.
-- Store password hashes, never plaintext passwords.
-- Enforce authorization on the server, not only in the mobile app.
-- Keep payment provider credentials server-side.
-- Treat property and landlord verification as explicit workflows, not assumed facts.
-
-## Status
-
-**Milestone 1:** Repository foundation and API health endpoint.
+## Trust boundaries
+GPS/GhanaPostGPS consistency is evidence, not proof of ownership or immunity from spoofing. Identity review does not establish property ownership or authority to rent. QR check-in records a tokenized event only. AI flags are advisory. Escrow is simulated; the prototype does not collect, hold or release actual Mobile Money. Production requires provider integrations, privacy/legal review, persistent object storage, migrations, automated tests and security review.

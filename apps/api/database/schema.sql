@@ -1,63 +1,21 @@
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
-CREATE TYPE user_role AS ENUM ('tenant', 'landlord', 'admin');
-CREATE TYPE verification_status AS ENUM ('pending', 'verified', 'rejected');
-CREATE TYPE property_status AS ENUM ('draft', 'pending_review', 'published', 'rented', 'suspended');
-
-CREATE TABLE users (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    full_name VARCHAR(120) NOT NULL,
-    email VARCHAR(255) NOT NULL UNIQUE,
-    phone VARCHAR(20) NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    role user_role NOT NULL DEFAULT 'tenant',
-    verification_status verification_status NOT NULL DEFAULT 'pending',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE properties (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    landlord_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    title VARCHAR(180) NOT NULL,
-    description TEXT NOT NULL,
-    property_type VARCHAR(60) NOT NULL,
-    bedrooms SMALLINT NOT NULL CHECK (bedrooms >= 0),
-    bathrooms SMALLINT NOT NULL CHECK (bathrooms >= 0),
-    rent_amount NUMERIC(12, 2) NOT NULL CHECK (rent_amount > 0),
-    rent_period VARCHAR(20) NOT NULL DEFAULT 'month',
-    region VARCHAR(100) NOT NULL,
-    city VARCHAR(100) NOT NULL,
-    area VARCHAR(120),
-    ghana_post_gps VARCHAR(30),
-    location GEOGRAPHY(POINT, 4326),
-    status property_status NOT NULL DEFAULT 'draft',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX properties_location_gix ON properties USING GIST (location);
-CREATE INDEX properties_search_idx ON properties (region, city, rent_amount, status);
-CREATE INDEX properties_landlord_idx ON properties (landlord_id);
-
-CREATE TABLE property_images (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
-    image_url TEXT NOT NULL,
-    content_hash VARCHAR(128),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX property_images_hash_idx ON property_images (content_hash);
-
-CREATE TABLE property_verification_checks (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
-    check_type VARCHAR(60) NOT NULL,
-    status verification_status NOT NULL DEFAULT 'pending',
-    evidence JSONB NOT NULL DEFAULT '{}'::jsonb,
-    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
-    reviewed_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+DO $$ BEGIN CREATE TYPE user_role AS ENUM ('tenant','landlord','agent','admin'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE verification_status AS ENUM ('not_submitted','pending','verified','rejected','needs_review'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE property_status AS ENUM ('draft','pending_review','published','rented','suspended'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE booking_status AS ENUM ('requested','accepted','cancelled','checked_in','completed','disputed','expired'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE escrow_status AS ENUM ('initiated','pending_payment','held_simulated','released_simulated','refunded_simulated','disputed','failed'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE TABLE IF NOT EXISTS users(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),full_name VARCHAR(120) NOT NULL,email VARCHAR(255) UNIQUE NOT NULL,phone VARCHAR(20) UNIQUE NOT NULL,password_hash TEXT NOT NULL,role user_role NOT NULL DEFAULT 'tenant',identity_status verification_status NOT NULL DEFAULT 'not_submitted',created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS properties(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),landlord_id UUID NOT NULL REFERENCES users(id),title VARCHAR(180) NOT NULL,description TEXT NOT NULL,property_type VARCHAR(60) NOT NULL,bedrooms SMALLINT NOT NULL CHECK(bedrooms>=0),bathrooms SMALLINT NOT NULL CHECK(bathrooms>=0),rent_amount NUMERIC(12,2) NOT NULL CHECK(rent_amount>0),rent_period VARCHAR(20) NOT NULL DEFAULT 'month',advance_months SMALLINT,region VARCHAR(100) NOT NULL,city VARCHAR(100) NOT NULL,area VARCHAR(120),ghana_post_gps VARCHAR(40),location GEOGRAPHY(POINT,4326),water_source VARCHAR(80),electricity_meter VARCHAR(40),kitchen_type VARCHAR(40),bathroom_type VARCHAR(40),status property_status NOT NULL DEFAULT 'draft',trust_score SMALLINT NOT NULL DEFAULT 0 CHECK(trust_score BETWEEN 0 AND 100),created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE INDEX IF NOT EXISTS properties_location_gix ON properties USING GIST(location);
+CREATE INDEX IF NOT EXISTS properties_filter_idx ON properties(status,city,region,rent_amount);
+CREATE TABLE IF NOT EXISTS property_images(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,image_url TEXT NOT NULL,perceptual_hash VARCHAR(128),captured_at TIMESTAMPTZ,capture_lat DOUBLE PRECISION,capture_lng DOUBLE PRECISION);
+CREATE INDEX IF NOT EXISTS property_images_hash_idx ON property_images(perceptual_hash);
+CREATE TABLE IF NOT EXISTS identity_verifications(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID NOT NULL REFERENCES users(id),provider_reference TEXT,evidence_reference TEXT,status verification_status DEFAULT 'pending',reviewed_by UUID REFERENCES users(id),reviewed_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS property_verification_checks(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,check_type VARCHAR(60) NOT NULL,status verification_status DEFAULT 'pending',evidence JSONB DEFAULT '{}'::jsonb,reviewed_by UUID REFERENCES users(id),reviewed_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS bookings(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID NOT NULL REFERENCES properties(id),tenant_id UUID NOT NULL REFERENCES users(id),landlord_id UUID NOT NULL REFERENCES users(id),scheduled_at TIMESTAMPTZ NOT NULL,status booking_status DEFAULT 'requested',qr_nonce_hash TEXT,qr_expires_at TIMESTAMPTZ,checked_in_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS escrow_transactions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),booking_id UUID UNIQUE NOT NULL REFERENCES bookings(id),tenant_id UUID NOT NULL REFERENCES users(id),amount_ghs NUMERIC(10,2) NOT NULL,status escrow_status DEFAULT 'initiated',provider VARCHAR(40) DEFAULT 'sandbox',provider_reference TEXT,updated_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS fraud_flags(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID REFERENCES properties(id),user_id UUID REFERENCES users(id),flag_type VARCHAR(60) NOT NULL,severity VARCHAR(20),score NUMERIC(5,4),explanation TEXT NOT NULL,reviewed BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS reviews(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID NOT NULL REFERENCES properties(id),tenant_id UUID NOT NULL REFERENCES users(id),rating SMALLINT CHECK(rating BETWEEN 1 AND 5),comment TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(property_id,tenant_id));
+CREATE TABLE IF NOT EXISTS reports(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),property_id UUID REFERENCES properties(id),reporter_id UUID NOT NULL REFERENCES users(id),reason VARCHAR(100) NOT NULL,details TEXT,status VARCHAR(30) DEFAULT 'open',created_at TIMESTAMPTZ DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS audit_logs(id BIGSERIAL PRIMARY KEY,actor_id UUID REFERENCES users(id),action VARCHAR(100) NOT NULL,entity_type VARCHAR(60) NOT NULL,entity_id UUID,metadata JSONB DEFAULT '{}'::jsonb,created_at TIMESTAMPTZ DEFAULT NOW());
