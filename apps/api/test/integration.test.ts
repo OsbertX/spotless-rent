@@ -106,7 +106,35 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
     const stored = await db.query("SELECT status FROM properties WHERE id=$1", [created.body.data.id]);
     assert.equal(stored.rows[0].status, "pending_review");
 
-    await db.query("UPDATE properties SET status='published' WHERE id=$1", [created.body.data.id]);
+    const adminHash = await (await import("bcryptjs")).default.hash("IntegrationAdminPassword!2026", 12);
+    const admin = await db.query(
+      "INSERT INTO users(full_name,email,phone,password_hash,role) VALUES($1,$2,$3,$4,'admin') RETURNING id",
+      ["Integration Admin", `admin-${suffix}@example.test`, `+23324${Math.floor(1000000 + Math.random() * 8999999)}`, adminHash]
+    );
+    const adminToken = (await request("/auth/login", "POST", {
+      email: `admin-${suffix}@example.test`,
+      password: "IntegrationAdminPassword!2026"
+    })).body.data.token;
+
+    const blockedPublish = await request(`/admin/properties/${created.body.data.id}`, "PATCH", { status: "published" }, adminToken);
+    assert.equal(blockedPublish.status, 409);
+
+    await db.query("UPDATE users SET identity_status='verified' WHERE id=$1", [landlord.user.id]);
+    await db.query(
+      "INSERT INTO property_verification_checks(property_id,check_type,status,evidence) VALUES($1,'location_consistency','verified','{}'::jsonb)",
+      [created.body.data.id]
+    );
+    const stillBlocked = await request(`/admin/properties/${created.body.data.id}`, "PATCH", { status: "published" }, adminToken);
+    assert.equal(stillBlocked.status, 409);
+
+    await db.query(
+      "INSERT INTO property_images(property_id,image_url) VALUES($1,$2)",
+      [created.body.data.id, "https://example.test/integration-property.jpg"]
+    );
+    const published = await request(`/admin/properties/${created.body.data.id}`, "PATCH", { status: "published" }, adminToken);
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.equal(published.body.data.status, "published");
+
     const booking = await request("/bookings", "POST", {
       propertyId: created.body.data.id,
       scheduledAt: new Date(Date.now() + 86400000).toISOString()
