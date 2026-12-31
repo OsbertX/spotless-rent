@@ -10,6 +10,7 @@ services:
       - spotlessrent_pgdata:/var/lib/postgresql/data
       - ./apps/api/database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
       - ./apps/api/database/migrations/002_trust_integrations.sql:/docker-entrypoint-initdb.d/002-trust-integrations.sql:ro
+      - ./apps/api/database/migrations/003_payment_checkout_idempotency.sql:/docker-entrypoint-initdb.d/003-payment-checkout-idempotency.sql:ro
     healthcheck:
       test: ["CMD-SHELL","pg_isready -U spotlessrent -d spotlessrent"]
       interval: 5s
