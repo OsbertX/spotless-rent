@@ -206,11 +206,13 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
     const eventCount = await db.query("SELECT COUNT(*)::int AS count FROM payment_provider_events WHERE provider='paystack' AND transaction_reference=$1", [fakeReference]);
     assert.equal(eventCount.rows[0].count, 1);
 
-    const dispute = await request(`/bookings/${booking.body.data.id}/disputes`, "POST", {
+    const disputeAttempts = await Promise.all([1, 2].map(() => request(`/bookings/${booking.body.data.id}/disputes`, "POST", {
       reason: "landlord_absent",
       description: "The landlord did not attend the scheduled viewing appointment."
-    }, tenant.token);
-    assert.equal(dispute.status, 201, JSON.stringify(dispute.body));
+    }, tenant.token)));
+    assert.deepEqual(disputeAttempts.map(result => result.status).sort(), [201, 409]);
+    const disputeCount = await db.query("SELECT COUNT(*)::int AS count FROM escrow_disputes WHERE booking_id=$1", [booking.body.data.id]);
+    assert.equal(disputeCount.rows[0].count, 1);
 
     const lateSuccessEvent = {
       event: "charge.success",
