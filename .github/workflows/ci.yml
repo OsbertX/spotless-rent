@@ -5,6 +5,27 @@ on:
 jobs:
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: spotlessrent_test
+          POSTGRES_USER: spotlessrent
+          POSTGRES_PASSWORD: spotlessrent_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U spotlessrent -d spotlessrent_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SPOTLESSRENT_INTEGRATION: "1"
+      DATABASE_URL: postgresql://spotlessrent:spotlessrent_test@127.0.0.1:5432/spotlessrent_test
+      JWT_SECRET: integration-test-jwt-secret-32-characters-minimum
+      QR_TOKEN_SECRET: integration-test-qr-secret-32-characters-minimum
+      CAPTURE_TOKEN_SECRET: integration-test-capture-secret-32-characters-minimum
+      AI_SERVICE_URL: http://127.0.0.1:1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
