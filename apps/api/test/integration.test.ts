@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -13,6 +13,9 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
   process.env.QR_TOKEN_SECRET ??= "integration-test-qr-secret-32-characters-minimum";
   process.env.CAPTURE_TOKEN_SECRET ??= "integration-test-capture-secret-32-characters-minimum";
   process.env.AI_SERVICE_URL ??= "http://127.0.0.1:1";
+  process.env.PAYSTACK_SECRET_KEY = "sk_test_spotlessrent_integration_only";
+  process.env.PAYSTACK_WEBHOOK_SECRET = "spotlessrent-paystack-webhook-test-secret";
+  process.env.NIA_IVSP_WEBHOOK_SECRET = "spotlessrent-nia-webhook-test-secret";
   process.env.CORS_ORIGIN ??= "http://localhost:8081";
 
   const [{ app }, { db }] = await Promise.all([
@@ -121,6 +124,72 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
     );
     assert.equal(storedBooking.rows[0].status, "accepted");
     assert.equal(storedBooking.rows[0].payment_status, "pending_payment");
+
+    const qrBeforePayment = await request(`/bookings/${booking.body.data.id}/qr`, "POST", {}, landlord.token);
+    assert.equal(qrBeforePayment.status, 409);
+    const invalidQr = await request(`/bookings/${booking.body.data.id}/check-in`, "POST", { token: "not-a-valid-jwt" }, tenant.token);
+    assert.equal(invalidQr.status, 401);
+
+    const fakeReference = `sr_integration_${suffix}`;
+    await db.query(
+      "UPDATE escrow_transactions SET provider='paystack_test',provider_reference=$1,authorization_url='https://checkout.example.test',access_code='test-access-code' WHERE booking_id=$2",
+      [fakeReference, booking.body.data.id]
+    );
+    const paystackEvent = {
+      event: "charge.success",
+      data: { reference: fakeReference, status: "success", amount: 2000, currency: "GHS", id: 900001 }
+    };
+    const paystackRaw = Buffer.from(JSON.stringify(paystackEvent));
+    const paystackSignature = createHmac("sha512", process.env.PAYSTACK_SECRET_KEY!).update(paystackRaw).digest("hex");
+    const paystackResponse = await fetch(base.replace("/api/v1", "") + "/api/v1/webhooks/paystack", {
+      method: "POST",
+      headers: { "content-type": "application/json", "paystack-signature": paystackSignature },
+      body: paystackRaw
+    });
+    assert.equal(paystackResponse.status, 200);
+    const paystackReplay = await fetch(base.replace("/api/v1", "") + "/api/v1/webhooks/paystack", {
+      method: "POST",
+      headers: { "content-type": "application/json", "paystack-signature": paystackSignature },
+      body: paystackRaw
+    });
+    assert.equal(paystackReplay.status, 200);
+    const paid = await db.query("SELECT status FROM escrow_transactions WHERE booking_id=$1", [booking.body.data.id]);
+    assert.equal(paid.rows[0].status, "paid_test");
+    const eventCount = await db.query("SELECT COUNT(*)::int AS count FROM payment_provider_events WHERE provider='paystack' AND transaction_reference=$1", [fakeReference]);
+    assert.equal(eventCount.rows[0].count, 1);
+
+    const identity = await db.query(
+      "INSERT INTO identity_verifications(user_id,provider_name,provider_reference,provider_session_id,status) VALUES($1,'NIA_IVSP',$2,$3,'pending') RETURNING id",
+      [tenant.user.id, `nia-ref-${suffix}`, `nia-session-${suffix}`]
+    );
+    const sendNia = async (status: "verified" | "rejected" | "needs_review" | "pending", eventId: string) => {
+      const event = {
+        reference: `nia-ref-${suffix}`,
+        providerSessionId: `nia-session-${suffix}`,
+        status,
+        eventId
+      };
+      const raw = Buffer.from(JSON.stringify(event));
+      const signature = createHmac("sha256", process.env.NIA_IVSP_WEBHOOK_SECRET!).update(raw).digest("hex");
+      return fetch(base.replace("/api/v1", "") + "/api/v1/webhooks/nia-ivsp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-nia-signature": signature },
+        body: raw
+      });
+    };
+    assert.equal((await sendNia("verified", `nia-event-verified-${suffix}`)).status, 200);
+    assert.equal((await sendNia("pending", `nia-event-pending-${suffix}`)).status, 200);
+    const identityStatus = await db.query(
+      "SELECT iv.status, u.identity_status AS user_status FROM identity_verifications iv JOIN users u ON u.id=iv.user_id WHERE iv.id=$1",
+      [identity.rows[0].id]
+    );
+    assert.equal(identityStatus.rows[0].status, "verified");
+    assert.equal(identityStatus.rows[0].user_status, "verified");
+    const niaEvents = await db.query(
+      "SELECT COUNT(*)::int AS count FROM payment_provider_events WHERE provider='nia_ivsp' AND transaction_reference=$1",
+      [`nia-ref-${suffix}`]
+    );
+    assert.equal(niaEvents.rows[0].count, 2);
   } finally {
     if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
     await db.end();
