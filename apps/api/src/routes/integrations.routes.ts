@@ -6,5 +6,31 @@ router.get("/verification/identity/status/:id",auth,run(async(req,res)=>{if(!env
 router.get("/admin/verification-queue",auth,run(async(req,res)=>{if(req.user!.role!=="admin")return res.status(403).json({error:"Admin only"});const [identities,properties,disputes,flags]=await Promise.all([db.query("SELECT iv.id,iv.user_id,u.full_name,u.email,iv.status,iv.created_at FROM identity_verifications iv JOIN users u ON u.id=iv.user_id WHERE iv.status IN ('pending','needs_review') ORDER BY iv.created_at"),db.query("SELECT c.id,c.property_id,p.title,c.check_type,c.status,c.created_at FROM property_verification_checks c JOIN properties p ON p.id=c.property_id WHERE c.status IN ('pending','needs_review') ORDER BY c.created_at"),db.query("SELECT d.*,e.amount_ghs,e.provider_reference FROM escrow_disputes d JOIN escrow_transactions e ON e.id=d.escrow_id WHERE d.status='open' ORDER BY d.created_at"),db.query("SELECT * FROM fraud_flags WHERE reviewed=false ORDER BY created_at DESC LIMIT 100")]);res.json({success:true,data:{identities:identities.rows,properties:properties.rows,disputes:disputes.rows,fraudFlags:flags.rows}});}));
 router.get("/landlord/bookings",auth,run(async(req,res)=>{const r=await db.query("SELECT b.*,p.title,u.full_name AS tenant_name,e.status AS payment_status,e.amount_ghs FROM bookings b JOIN properties p ON p.id=b.property_id JOIN users u ON u.id=b.tenant_id LEFT JOIN escrow_transactions e ON e.booking_id=b.id WHERE b.landlord_id=$1 ORDER BY b.scheduled_at DESC",[req.user!.id]);res.json({success:true,data:r.rows});}));
 router.get("/tenant/bookings",auth,run(async(req,res)=>{const r=await db.query("SELECT b.*,p.title,p.city,p.area,u.full_name AS landlord_name,e.status AS payment_status,e.amount_ghs,e.provider_reference FROM bookings b JOIN properties p ON p.id=b.property_id JOIN users u ON u.id=b.landlord_id LEFT JOIN escrow_transactions e ON e.booking_id=b.id WHERE b.tenant_id=$1 ORDER BY b.scheduled_at DESC",[req.user!.id]);res.json({success:true,data:r.rows});}));
-export async function niaIvspWebhook(req:Request,res:Response){const raw=req.body as Buffer;if(!env.NIA_IVSP_WEBHOOK_SECRET)return res.sendStatus(503);const sig=req.header("x-nia-signature")??"";const expected=crypto.createHmac("sha256",env.NIA_IVSP_WEBHOOK_SECRET).update(raw).digest();try{const actual=Buffer.from(sig,"hex");if(actual.length!==expected.length||!crypto.timingSafeEqual(expected,actual))return res.sendStatus(401);}catch{return res.sendStatus(401);}let event:any;try{event=JSON.parse(raw.toString("utf8"));}catch{return res.sendStatus(400);}const x=z.object({reference:z.string(),providerSessionId:z.string(),status:z.enum(["verified","rejected","needs_review","pending"]),eventId:z.string().optional()}).safeParse(event);if(!x.success)return res.sendStatus(400);const c=await db.connect();try{await c.query("BEGIN");const r=await c.query("UPDATE identity_verifications SET status=$1,provider_result=$2::jsonb,reviewed_at=CASE WHEN $1='pending' THEN reviewed_at ELSE NOW() END WHERE provider_name='NIA_IVSP' AND provider_reference=$3 AND provider_session_id=$4 RETURNING user_id",[x.data.status,JSON.stringify(event),x.data.reference,x.data.providerSessionId]);if(!r.rowCount){await c.query("ROLLBACK");return res.sendStatus(404);}await c.query("UPDATE users SET identity_status=$1 WHERE id=$2",[x.data.status,r.rows[0].user_id]);await c.query("COMMIT");return res.sendStatus(200);}catch(e){await c.query("ROLLBACK");console.error("NIA IVSP callback processing failed",e);return res.sendStatus(500);}finally{c.release();}}
+export async function niaIvspWebhook(req:Request,res:Response){
+ const raw=req.body as Buffer;
+ if(!env.NIA_IVSP_WEBHOOK_SECRET)return res.sendStatus(503);
+ const sig=req.header("x-nia-signature")??"";
+ const expected=crypto.createHmac("sha256",env.NIA_IVSP_WEBHOOK_SECRET).update(raw).digest();
+ try{const actual=Buffer.from(sig,"hex");if(actual.length!==expected.length||!crypto.timingSafeEqual(expected,actual))return res.sendStatus(401);}catch{return res.sendStatus(401);}
+ let event:any;try{event=JSON.parse(raw.toString("utf8"));}catch{return res.sendStatus(400);}
+ const x=z.object({reference:z.string(),providerSessionId:z.string(),status:z.enum(["verified","rejected","needs_review","pending"]),eventId:z.string().min(1).max(180).optional()}).safeParse(event);
+ if(!x.success)return res.sendStatus(400);
+ const eventId=x.data.eventId??crypto.createHash("sha256").update(raw).digest("hex");
+ const c=await db.connect();
+ try{
+  await c.query("BEGIN");
+  const existing=await c.query("SELECT id,status,user_id FROM identity_verifications WHERE provider_name='NIA_IVSP' AND provider_reference=$1 AND provider_session_id=$2 FOR UPDATE",[x.data.reference,x.data.providerSessionId]);
+  if(!existing.rowCount){await c.query("ROLLBACK");return res.sendStatus(404);}
+  const inserted=await c.query("INSERT INTO payment_provider_events(provider,event_id,event_type,transaction_reference,signature_verified,payload) VALUES('nia_ivsp',$1,$2,$3,true,$4::jsonb) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id",[eventId,"identity."+x.data.status,x.data.reference,JSON.stringify(event)]);
+  if(!inserted.rowCount){await c.query("COMMIT");return res.sendStatus(200);}
+  const current=existing.rows[0];
+  if(!["verified","rejected"].includes(current.status)){
+   await c.query("UPDATE identity_verifications SET status=$1,provider_result=$2::jsonb,reviewed_at=CASE WHEN $1='pending' THEN reviewed_at ELSE NOW() END WHERE id=$3",[x.data.status,JSON.stringify(event),current.id]);
+   await c.query("UPDATE users SET identity_status=$1 WHERE id=$2",[x.data.status,current.user_id]);
+  }
+  await c.query("UPDATE payment_provider_events SET processed_at=NOW() WHERE id=$1",[inserted.rows[0].id]);
+  await c.query("COMMIT");
+  return res.sendStatus(200);
+ }catch(e){await c.query("ROLLBACK");console.error("NIA IVSP callback processing failed",e);return res.sendStatus(500);}finally{c.release();}
+}
 export {router as integrationsRouter};
