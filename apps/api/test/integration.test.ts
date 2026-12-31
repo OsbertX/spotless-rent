@@ -140,7 +140,7 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
       "INSERT INTO bookings(id,property_id,tenant_id,landlord_id,scheduled_at) VALUES($1,$2,$3,$4,$5)",
       [rollbackBookingId, created.body.data.id, tenant.user.id, landlord.user.id, new Date(Date.now() + 172800000).toISOString()]
     );
-    await db.query(`CREATE OR REPLACE FUNCTION integration_reject_escrow_insert() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'forced integration failure'; END; $`);
+    await db.query("CREATE OR REPLACE FUNCTION integration_reject_escrow_insert() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''forced integration failure''; END;'");
     await db.query(`CREATE TRIGGER integration_reject_escrow_insert BEFORE INSERT ON escrow_transactions FOR EACH ROW WHEN (NEW.booking_id = '${rollbackBookingId}'::uuid) EXECUTE FUNCTION integration_reject_escrow_insert()`);
     let failedAcceptance;
     try {
