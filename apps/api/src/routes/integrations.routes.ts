@@ -25,7 +25,7 @@ export async function niaIvspWebhook(req:Request,res:Response){
   if(!inserted.rowCount){await c.query("COMMIT");return res.sendStatus(200);}
   const current=existing.rows[0];
   if(!["verified","rejected"].includes(current.status)){
-   await c.query("UPDATE identity_verifications SET status=$1,provider_result=$2::jsonb,reviewed_at=CASE WHEN $1='pending' THEN reviewed_at ELSE NOW() END WHERE id=$3",[x.data.status,JSON.stringify(event),current.id]);
+   await c.query("UPDATE identity_verifications SET status=$1::verification_status,provider_result=$2::jsonb,reviewed_at=CASE WHEN $1::verification_status='pending'::verification_status THEN reviewed_at ELSE NOW() END WHERE id=$3",[x.data.status,JSON.stringify(event),current.id]);
    await c.query("UPDATE users SET identity_status=$1 WHERE id=$2",[x.data.status,current.user_id]);
   }
   await c.query("UPDATE payment_provider_events SET processed_at=NOW() WHERE id=$1",[inserted.rows[0].id]);
