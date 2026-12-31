@@ -11,7 +11,7 @@ A Ghana-focused rental marketplace connecting prospective tenants directly with 
 
 ## Run locally
 1. Install Node.js 20+, Docker Desktop and Python 3.12+.
-2. Copy .env.example to .env. Replace JWT_SECRET and QR_TOKEN_SECRET with two different random values of at least 32 characters.
+2. Copy .env.example to .env. Replace JWT_SECRET, QR_TOKEN_SECRET and CAPTURE_TOKEN_SECRET with three different random values of at least 32 characters.
 3. Run docker compose up -d db ai.
 4. From apps/api run npm install and npm run dev.
 5. API listens on port 4000; health endpoint is GET /api/v1/health.
@@ -36,7 +36,7 @@ Protected endpoints require Authorization: Bearer <JWT>. Registration returns a 
 - AI screening is advisory. The message classifier is rule-based; perceptual hashes are persisted in PostgreSQL and compared across all property accounts. Captured image files are stored in the API uploads volume. False positives and false negatives are possible.
 - Paystack test-mode checkout and server-side verification/webhooks/refund requests are integrated. Test keys are mandatory. Payments settle to the merchant account, not a legally segregated escrow; the internal ledger is conditional workflow only. No real funds can be moved with this code.
 - The mobile app includes tenant, landlord and admin workspaces, camera-only capture flow, QR scanning, Paystack checkout and NIA verification-session screens. Device testing and complete end-to-end QA remain required.
-- Apply migrations on existing databases with `psql "$DATABASE_URL" -f database/migrations/002_trust_integrations.sql` from apps/api. Fresh Docker volumes run the migration automatically. Run API/mobile tests, typechecks and Python tests before demonstration. Test on a physical Android/iOS device.
+- For an existing database, apply both migrations from apps/api in order: `psql "$DATABASE_URL" -f database/migrations/002_trust_integrations.sql` then `psql "$DATABASE_URL" -f database/migrations/003_payment_checkout_idempotency.sql`. Fresh Docker volumes run both migrations automatically. The payment checkout migration stores the hosted checkout URL/access code so retrying payment initialization reuses the existing checkout. Run API/mobile tests, typechecks and Python tests before demonstration. Test on a physical Android/iOS device.
 
 ## Privacy and security
 Do not commit secrets or real customer data. Minimize identity data, protect verification evidence, enforce authorization on the server and require human review of automated flags.
