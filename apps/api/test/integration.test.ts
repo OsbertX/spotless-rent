@@ -135,6 +135,26 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
     assert.equal(published.status, 200, JSON.stringify(published.body));
     assert.equal(published.body.data.status, "published");
 
+    const rollbackBookingId = randomUUID();
+    await db.query(
+      "INSERT INTO bookings(id,property_id,tenant_id,landlord_id,scheduled_at) VALUES($1,$2,$3,$4,$5)",
+      [rollbackBookingId, created.body.data.id, tenant.user.id, landlord.user.id, new Date(Date.now() + 172800000).toISOString()]
+    );
+    await db.query(`CREATE OR REPLACE FUNCTION integration_reject_escrow_insert() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'forced integration failure'; END; $`);
+    await db.query(`CREATE TRIGGER integration_reject_escrow_insert BEFORE INSERT ON escrow_transactions FOR EACH ROW WHEN (NEW.booking_id = '${rollbackBookingId}'::uuid) EXECUTE FUNCTION integration_reject_escrow_insert()`);
+    let failedAcceptance;
+    try {
+      failedAcceptance = await request(`/bookings/${rollbackBookingId}/accept`, "POST", {}, landlord.token);
+    } finally {
+      await db.query("DROP TRIGGER IF EXISTS integration_reject_escrow_insert ON escrow_transactions");
+      await db.query("DROP FUNCTION IF EXISTS integration_reject_escrow_insert()");
+    }
+    assert.equal(failedAcceptance?.status, 500);
+    const rolledBackBooking = await db.query("SELECT status FROM bookings WHERE id=$1", [rollbackBookingId]);
+    assert.equal(rolledBackBooking.rows[0].status, "requested");
+    const rolledBackFee = await db.query("SELECT COUNT(*)::int AS count FROM escrow_transactions WHERE booking_id=$1", [rollbackBookingId]);
+    assert.equal(rolledBackFee.rows[0].count, 0);
+
     const booking = await request("/bookings", "POST", {
       propertyId: created.body.data.id,
       scheduledAt: new Date(Date.now() + 86400000).toISOString()
