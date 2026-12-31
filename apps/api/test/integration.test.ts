@@ -186,6 +186,27 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
     const eventCount = await db.query("SELECT COUNT(*)::int AS count FROM payment_provider_events WHERE provider='paystack' AND transaction_reference=$1", [fakeReference]);
     assert.equal(eventCount.rows[0].count, 1);
 
+    const dispute = await request(`/bookings/${booking.body.data.id}/disputes`, "POST", {
+      reason: "landlord_absent",
+      description: "The landlord did not attend the scheduled viewing appointment."
+    }, tenant.token);
+    assert.equal(dispute.status, 201, JSON.stringify(dispute.body));
+
+    const lateSuccessEvent = {
+      event: "charge.success",
+      data: { reference: fakeReference, status: "success", amount: 2000, currency: "GHS", id: 900002 }
+    };
+    const lateSuccessRaw = Buffer.from(JSON.stringify(lateSuccessEvent));
+    const lateSuccessSignature = createHmac("sha512", process.env.PAYSTACK_SECRET_KEY!).update(lateSuccessRaw).digest("hex");
+    const lateSuccessResponse = await fetch(base.replace("/api/v1", "") + "/api/v1/webhooks/paystack", {
+      method: "POST",
+      headers: { "content-type": "application/json", "paystack-signature": lateSuccessSignature },
+      body: lateSuccessRaw
+    });
+    assert.equal(lateSuccessResponse.status, 200);
+    const disputedPayment = await db.query("SELECT status FROM escrow_transactions WHERE booking_id=$1", [booking.body.data.id]);
+    assert.equal(disputedPayment.rows[0].status, "disputed");
+
     const identity = await db.query(
       "INSERT INTO identity_verifications(user_id,provider_name,provider_reference,provider_session_id,status) VALUES($1,'NIA_IVSP',$2,$3,'pending') RETURNING id",
       [tenant.user.id, `nia-ref-${suffix}`, `nia-session-${suffix}`]
