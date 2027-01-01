@@ -120,8 +120,8 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
     assert.equal(blockedPublish.status, 409);
 
     await db.query("UPDATE users SET identity_status='verified' WHERE id=$1", [landlord.user.id]);
-    await db.query(
-      "INSERT INTO property_verification_checks(property_id,check_type,status,evidence) VALUES($1,'location_consistency','verified','{}'::jsonb)",
+    const locationCheck = await db.query(
+      "INSERT INTO property_verification_checks(property_id,check_type,status,evidence) VALUES($1,'location_consistency','verified','{}'::jsonb) RETURNING id",
       [created.body.data.id]
     );
     const stillBlocked = await request(`/admin/properties/${created.body.data.id}`, "PATCH", { status: "published" }, adminToken);
@@ -269,6 +269,14 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
       [`nia-ref-${suffix}`]
     );
     assert.equal(niaEvents.rows[0].count, 2);
+
+    const revokedLocation = await request(`/admin/property-checks/${locationCheck.rows[0].id}`, "PATCH", {
+      status: "needs_review",
+      reviewNote: "Integration test: location evidence requires renewed review."
+    }, adminToken);
+    assert.equal(revokedLocation.status, 200, JSON.stringify(revokedLocation.body));
+    const suspendedProperty = await db.query("SELECT status FROM properties WHERE id=$1", [created.body.data.id]);
+    assert.equal(suspendedProperty.rows[0].status, "suspended");
   } finally {
     if (server) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
     await db.end();
