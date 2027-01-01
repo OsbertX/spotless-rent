@@ -233,22 +233,30 @@ test("PostGIS-backed API integration: auth, roles, property and booking lifecycl
       "INSERT INTO identity_verifications(user_id,provider_name,provider_reference,provider_session_id,status) VALUES($1,'NIA_IVSP',$2,$3,'pending') RETURNING id",
       [tenant.user.id, `nia-ref-${suffix}`, `nia-session-${suffix}`]
     );
-    const sendNia = async (status: "verified" | "rejected" | "needs_review" | "pending", eventId: string) => {
+    const sendNia = async (
+      status: "verified" | "rejected" | "needs_review" | "pending",
+      eventId: string,
+      options: { reference?: string; signature?: string } = {}
+    ) => {
       const event = {
-        reference: `nia-ref-${suffix}`,
+        reference: options.reference ?? `nia-ref-${suffix}`,
         providerSessionId: `nia-session-${suffix}`,
         status,
         eventId
       };
       const raw = Buffer.from(JSON.stringify(event));
-      const signature = createHmac("sha256", process.env.NIA_IVSP_WEBHOOK_SECRET!).update(raw).digest("hex");
+      const signature = options.signature ?? createHmac("sha256", process.env.NIA_IVSP_WEBHOOK_SECRET!).update(raw).digest("hex");
       return fetch(base.replace("/api/v1", "") + "/api/v1/webhooks/nia-ivsp", {
         method: "POST",
         headers: { "content-type": "application/json", "x-nia-signature": signature },
         body: raw
       });
     };
-    assert.equal((await sendNia("verified", `nia-event-verified-${suffix}`)).status, 200);
+    assert.equal((await sendNia("verified", `nia-event-verified-${suffix}`, { signature: "invalid-signature" })).status, 401);
+    assert.equal((await sendNia("verified", `nia-event-unknown-${suffix}`, { reference: `unknown-ref-${suffix}` })).status, 404);
+    const verifiedEventId = `nia-event-verified-${suffix}`;
+    assert.equal((await sendNia("verified", verifiedEventId)).status, 200);
+    assert.equal((await sendNia("verified", verifiedEventId)).status, 200);
     assert.equal((await sendNia("pending", `nia-event-pending-${suffix}`)).status, 200);
     const identityStatus = await db.query(
       "SELECT iv.status, u.identity_status AS user_status FROM identity_verifications iv JOIN users u ON u.id=iv.user_id WHERE iv.id=$1",
